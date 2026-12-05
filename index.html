@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Duffel Test Search</title>
+  <style>
+    body { font-family: system-ui; max-width: 900px; margin: 40px auto; padding: 0 20px; }
+    form { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-bottom: 20px; }
+    label { display: flex; flex-direction: column; font-size: 0.85em; color: #555; gap: 4px; }
+    input { padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 1em; }
+    button { padding: 8px 16px; border: none; border-radius: 6px; background: #2563eb; color: white; cursor: pointer; font-size: 1em; }
+    button:disabled { background: #999; cursor: not-allowed; }
+    #meta { color: #555; margin: 12px 0; font-size: 0.9em; }
+    #status { margin: 10px 0; }
+    .offer {
+      border: 1px solid #ddd; border-radius: 8px; padding: 12px 16px; margin-bottom: 10px;
+      display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center;
+    }
+    .route { font-weight: 600; }
+    .meta-row { font-size: 0.85em; color: #666; }
+    .date-badge {
+      display: inline-block; background: #eff6ff; color: #1d4ed8;
+      padding: 1px 8px; border-radius: 999px; font-size: 0.8em; margin-left: 6px;
+    }
+    .price { font-size: 1.2em; font-weight: bold; color: #2a7d2a; text-align: right; }
+    .error { color: #b91c1c; background: #fee2e2; padding: 10px; border-radius: 6px; }
+    .warn { color: #92400e; background: #fef3c7; padding: 10px; border-radius: 6px; }
+    pre { background: #f3f4f6; padding: 12px; border-radius: 6px; overflow-x: auto; font-size: 0.8em; }
+  </style>
+</head>
+<body>
+  <h1>Duffel Test Search</h1>
+
+  <form id="searchForm">
+    <label>From (IATA)
+      <input id="origin" value="LHR" size="6" maxlength="3" required>
+    </label>
+    <label>To (IATA)
+      <input id="destination" value="DXB" size="6" maxlength="3" required>
+    </label>
+    <label>Start date
+      <input id="startDate" type="date" required>
+    </label>
+    <label>End date
+      <input id="endDate" type="date" required>
+    </label>
+    <button id="searchBtn" type="submit">Search Flights</button>
+  </form>
+
+  <div id="meta"></div>
+  <div id="status"></div>
+  <div id="results"></div>
+
+  <script>
+    // Defaults: 15 days out, 3-day window
+    const start = new Date();
+    start.setDate(start.getDate() + 15);
+    const end = new Date(start);
+    end.setDate(end.getDate() + 2);
+
+    document.getElementById('startDate').value = start.toISOString().slice(0, 10);
+    document.getElementById('endDate').value = end.toISOString().slice(0, 10);
+
+    const form = document.getElementById('searchForm');
+    const btn = document.getElementById('searchBtn');
+    const status = document.getElementById('status');
+    const results = document.getElementById('results');
+    const meta = document.getElementById('meta');
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+
+      const origin = document.getElementById('origin').value.toUpperCase().trim();
+      const destination = document.getElementById('destination').value.toUpperCase().trim();
+      const startDate = document.getElementById('startDate').value;
+      const endDate = document.getElementById('endDate').value;
+
+      results.innerHTML = '';
+      meta.textContent = '';
+      status.className = '';
+      status.textContent = 'Searching...';
+      btn.disabled = true;
+
+      if (endDate < startDate) {
+        status.className = 'error';
+        status.textContent = 'End date must be on or after start date.';
+        btn.disabled = false;
+        return;
+      }
+
+      try {
+        const params = new URLSearchParams({
+          origin, destination,
+          start_date: startDate,
+          end_date: endDate,
+        });
+        const res = await fetch(`http://localhost:3000/api/search?${params}`);
+        const data = await res.json();
+
+        // Handle backend-reported errors (no offers field)
+        if (!res.ok || data.error) {
+          status.className = 'error';
+          status.textContent = 'Backend error: ' + (data.error || `HTTP ${res.status}`);
+          if (data.details) {
+            const pre = document.createElement('pre');
+            pre.textContent = JSON.stringify(data.details, null, 2);
+            results.appendChild(pre);
+          }
+          return;
+        }
+
+        const offers = Array.isArray(data.offers) ? data.offers : [];
+
+        meta.textContent =
+          `${origin} → ${destination} · ${data.dates.length} day(s) ` +
+          `(${data.dates[0]} → ${data.dates[data.dates.length - 1]}) · ` +
+          `live_mode: ${data.live_mode} · offers: ${offers.length}`;
+
+        if (offers.length === 0) {
+          status.className = 'warn';
+          status.textContent =
+            'Backend reached Duffel successfully, but no offers came back. ' +
+            'The request is valid — the test environment just has no inventory for this route/date range.';
+        } else {
+          status.textContent = `Showing ${offers.length} offers (cheapest first):`;
+          offers.forEach(o => {
+            const div = document.createElement('div');
+            div.className = 'offer';
+            div.innerHTML = `
+              <div>
+                <div class="route">
+                  ${o.origin || '?'} → ${o.destination || '?'} · ${o.airline || 'Unknown'}
+                  <span class="date-badge">${o.date}</span>
+                </div>
+                <div class="meta-row">Departs: ${o.depart || '—'}</div>
+                <div class="meta-row">Arrives: ${o.arrive || '—'} · ${o.segments ?? '?'} segment(s)</div>
+                <div class="meta-row">Expires: ${o.expires || '—'}</div>
+              </div>
+              <div class="price">${o.price ?? '?'} ${o.currency || ''}</div>
+            `;
+            results.appendChild(div);
+          });
+        }
+
+        // Warn about days that errored (distinct from days with no inventory)
+        if (Array.isArray(data.failed) && data.failed.length) {
+          const warn = document.createElement('div');
+          warn.className = 'warn';
+          warn.textContent =
+            'Some days failed: ' +
+            data.failed.map(f => `${f.date} (${f.error})`).join('; ');
+          results.appendChild(warn);
+        }
+      } catch (err) {
+        status.className = 'error';
+        status.textContent = 'Fetch/parse error: ' + err.message;
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
