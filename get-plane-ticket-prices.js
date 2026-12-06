@@ -1,4 +1,3 @@
-// test.js
 const http = require('http');
 
 const ACCESS_TOKEN = ""
@@ -24,8 +23,9 @@ async function searchOneDay(origin, destination, date) {
   const body = {
     data: {
       slices: [{ origin, destination, departure_date: date }],
-      passengers: [{ type: 'adult' }],
+      passengers: [{ type: 'adult' }], // You can add more passenger types here
       cabin_class: 'economy',
+      max_connections: 1, // Added filter (0 = direct only, 1 = up to 1 stop)
     },
   };
 
@@ -54,9 +54,35 @@ async function searchOneDay(origin, destination, date) {
   return {
     live_mode: data.data?.live_mode,
     request_id: data.data?.id,
+    // Include the max_connections used for this search
+    max_connections: body.data.max_connections,
+    // Include passenger types used
+    passenger_types: body.data.passengers.map(p => p.type || `age_${p.age}`),
     offers: (data.data?.offers || []).map(o => {
       const slice = o.slices?.[0];
       const segs = slice?.segments || [];
+      
+      // Extract baggage info from the first segment's passenger data
+      // This gives the allowance for the first passenger on the first segment.
+      // For multi-segment, you'd need to check each segment's passenger baggage.
+      const firstSegPassenger = segs[0]?.passengers?.[0];
+      const baggage = firstSegPassenger?.baggages || [];
+
+      // Build a list of segment details (flight numbers, aircraft, airports)
+      const segmentDetails = segs.map(seg => ({
+        operating_carrier: seg.operating_carrier?.name || seg.marketing_carrier?.name || 'Unknown',
+        flight_number: seg.operating_carrier_flight_number || seg.marketing_carrier_flight_number || 'N/A',
+        aircraft: seg.aircraft?.name || 'Unknown',
+        origin: seg.origin?.iata_code,
+        origin_name: seg.origin?.name,
+        origin_city: seg.origin?.city_name,
+        destination: seg.destination?.iata_code,
+        destination_name: seg.destination?.name,
+        destination_city: seg.destination?.city_name,
+        departing_at: seg.departing_at,
+        arriving_at: seg.arriving_at,
+      }));
+
       return {
         id: o.id,
         date, // tag which day this offer came from
@@ -69,6 +95,9 @@ async function searchOneDay(origin, destination, date) {
         segments: segs.length,
         origin: segs[0]?.origin?.iata_code || null,
         destination: segs[segs.length - 1]?.destination?.iata_code || null,
+        // New detailed fields
+        segment_details: segmentDetails,
+        baggage: baggage,
       };
     }),
   };
@@ -116,12 +145,16 @@ const server = http.createServer(async (req, res) => {
       const failed = [];
       let liveMode = null;
       let requestId = null;
+      let maxConnections = null;
+      let passengerTypes = null;
 
       results.forEach((r, i) => {
         if (r.status === 'fulfilled') {
           offers.push(...r.value.offers);
           liveMode = r.value.live_mode;
           requestId = requestId || r.value.request_id;
+          maxConnections = r.value.max_connections;
+          passengerTypes = r.value.passenger_types;
         } else {
           failed.push({ date: dates[i], error: r.reason.message });
         }
@@ -136,6 +169,8 @@ const server = http.createServer(async (req, res) => {
         origin,
         destination,
         dates,
+        max_connections: maxConnections,
+        passenger_types: passengerTypes,
         offers: offers.slice(0, 100), // cap response size
         count: offers.length,
         failed,

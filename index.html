@@ -4,20 +4,20 @@
   <meta charset="UTF-8">
   <title>Duffel Test Search</title>
   <style>
-    body { font-family: system-ui; max-width: 900px; margin: 40px auto; padding: 0 20px; }
+    body { font-family: system-ui; max-width: 1000px; margin: 40px auto; padding: 0 20px; }
     form { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-bottom: 20px; }
     label { display: flex; flex-direction: column; font-size: 0.85em; color: #555; gap: 4px; }
-    input { padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 1em; }
+    input[type="text"], input[type="date"] { padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 1em; }
     button { padding: 8px 16px; border: none; border-radius: 6px; background: #2563eb; color: white; cursor: pointer; font-size: 1em; }
     button:disabled { background: #999; cursor: not-allowed; }
     #meta { color: #555; margin: 12px 0; font-size: 0.9em; }
     #status { margin: 10px 0; }
     .offer {
       border: 1px solid #ddd; border-radius: 8px; padding: 12px 16px; margin-bottom: 10px;
-      display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: center;
+      display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: start;
     }
     .route { font-weight: 600; }
-    .meta-row { font-size: 0.85em; color: #666; }
+    .meta-row { font-size: 0.85em; color: #666; margin: 2px 0; }
     .date-badge {
       display: inline-block; background: #eff6ff; color: #1d4ed8;
       padding: 1px 8px; border-radius: 999px; font-size: 0.8em; margin-left: 6px;
@@ -26,6 +26,19 @@
     .error { color: #b91c1c; background: #fee2e2; padding: 10px; border-radius: 6px; }
     .warn { color: #92400e; background: #fef3c7; padding: 10px; border-radius: 6px; }
     pre { background: #f3f4f6; padding: 12px; border-radius: 6px; overflow-x: auto; font-size: 0.8em; }
+    
+    /* Toggle visibility controls */
+    .controls { display: flex; flex-wrap: wrap; gap: 15px; margin-bottom: 20px; padding: 10px; background: #f9fafb; border-radius: 8px; }
+    .controls label { flex-direction: row; align-items: center; gap: 6px; font-size: 0.9em; cursor: pointer; }
+    
+    .detail-row { display: none; }
+    .show-operating-carrier .detail-operating-carrier { display: block; }
+    .show-flight-numbers .detail-flight-numbers { display: block; }
+    .show-aircraft .detail-aircraft { display: block; }
+    .show-airport-details .detail-airport-details { display: block; }
+    .show-baggage .detail-baggage { display: block; }
+    .show-max-connections .detail-max-connections { display: block; }
+    .show-passenger-types .detail-passenger-types { display: block; }
   </style>
 </head>
 <body>
@@ -47,6 +60,16 @@
     <button id="searchBtn" type="submit">Search Flights</button>
   </form>
 
+  <div class="controls">
+    <label><input type="checkbox" id="toggleOperatingCarrier" checked> Operating Carrier</label>
+    <label><input type="checkbox" id="toggleFlightNumbers" checked> Flight Numbers</label>
+    <label><input type="checkbox" id="toggleAircraft" checked> Aircraft</label>
+    <label><input type="checkbox" id="toggleAirportDetails" checked> Airport Details</label>
+    <label><input type="checkbox" id="toggleBaggage" checked> Baggage Allowance</label>
+    <label><input type="checkbox" id="toggleMaxConnections" checked> Max Connections</label>
+    <label><input type="checkbox" id="togglePassengerTypes" checked> Passenger Types</label>
+  </div>
+
   <div id="meta"></div>
   <div id="status"></div>
   <div id="results"></div>
@@ -67,6 +90,28 @@
     const results = document.getElementById('results');
     const meta = document.getElementById('meta');
 
+    // Setup toggle listeners
+    const toggles = {
+      'toggleOperatingCarrier': 'show-operating-carrier',
+      'toggleFlightNumbers': 'show-flight-numbers',
+      'toggleAircraft': 'show-aircraft',
+      'toggleAirportDetails': 'show-airport-details',
+      'toggleBaggage': 'show-baggage',
+      'toggleMaxConnections': 'show-max-connections',
+      'togglePassengerTypes': 'show-passenger-types',
+    };
+
+    Object.keys(toggles).forEach(id => {
+      document.getElementById(id).addEventListener('change', (e) => {
+        const cls = toggles[id];
+        if (e.target.checked) {
+          results.classList.add(cls);
+        } else {
+          results.classList.remove(cls);
+        }
+      });
+    });
+
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
 
@@ -80,6 +125,15 @@
       status.className = '';
       status.textContent = 'Searching...';
       btn.disabled = true;
+
+      // Apply current toggle state
+      Object.keys(toggles).forEach(id => {
+        if (document.getElementById(id).checked) {
+          results.classList.add(toggles[id]);
+        } else {
+          results.classList.remove(toggles[id]);
+        }
+      });
 
       if (endDate < startDate) {
         status.className = 'error';
@@ -111,10 +165,16 @@
 
         const offers = Array.isArray(data.offers) ? data.offers : [];
 
-        meta.textContent =
-          `${origin} → ${destination} · ${data.dates.length} day(s) ` +
-          `(${data.dates[0]} → ${data.dates[data.dates.length - 1]}) · ` +
-          `live_mode: ${data.live_mode} · offers: ${offers.length}`;
+        meta.innerHTML = `
+          ${origin} → ${destination} · ${data.dates.length} day(s) (${data.dates[0]} → ${data.dates[data.dates.length - 1]}) · 
+          live_mode: ${data.live_mode} · offers: ${offers.length}
+          <span class="detail-row detail-max-connections" style="display:inline-block; margin-left:10px; background:#eee; padding:2px 8px; border-radius:4px; font-size:0.85em;">
+            Max Connections: ${data.max_connections ?? 'N/A'}
+          </span>
+          <span class="detail-row detail-passenger-types" style="display:inline-block; margin-left:10px; background:#eee; padding:2px 8px; border-radius:4px; font-size:0.85em;">
+            Passengers: ${(data.passenger_types || []).join(', ')}
+          </span>
+        `;
 
         if (offers.length === 0) {
           status.className = 'warn';
@@ -126,6 +186,38 @@
           offers.forEach(o => {
             const div = document.createElement('div');
             div.className = 'offer';
+            
+            // Build segment detail HTML
+            let segmentHtml = '';
+            if (o.segment_details && o.segment_details.length > 0) {
+              o.segment_details.forEach((seg, idx) => {
+                segmentHtml += `
+                  <div class="meta-row detail-row detail-operating-carrier" style="margin-top: 6px; font-weight:500;">
+                    Operating Carrier: ${seg.operating_carrier}
+                  </div>
+                  <div class="meta-row detail-row detail-flight-numbers">
+                    Flight: ${seg.flight_number}
+                  </div>
+                  <div class="meta-row detail-row detail-aircraft">
+                    Aircraft: ${seg.aircraft}
+                  </div>
+                  <div class="meta-row detail-row detail-airport-details">
+                    ${seg.origin || '?'} (${seg.origin_name || '?'}) → ${seg.destination || '?'} (${seg.destination_name || '?'})
+                  </div>
+                `;
+              });
+            }
+
+            // Baggage HTML
+            let baggageHtml = '';
+            if (o.baggage && o.baggage.length > 0) {
+              o.baggage.forEach(b => {
+                baggageHtml += `<div class="meta-row detail-row detail-baggage">Baggage: ${b.type} (${b.quantity})</div>`;
+              });
+            } else {
+              baggageHtml = `<div class="meta-row detail-row detail-baggage">Baggage: No info</div>`;
+            }
+
             div.innerHTML = `
               <div>
                 <div class="route">
@@ -135,6 +227,8 @@
                 <div class="meta-row">Departs: ${o.depart || '—'}</div>
                 <div class="meta-row">Arrives: ${o.arrive || '—'} · ${o.segments ?? '?'} segment(s)</div>
                 <div class="meta-row">Expires: ${o.expires || '—'}</div>
+                ${segmentHtml}
+                ${baggageHtml}
               </div>
               <div class="price">${o.price ?? '?'} ${o.currency || ''}</div>
             `;
