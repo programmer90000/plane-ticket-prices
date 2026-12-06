@@ -7,7 +7,10 @@
     body { font-family: system-ui; max-width: 1000px; margin: 40px auto; padding: 0 20px; }
     form { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-bottom: 20px; }
     label { display: flex; flex-direction: column; font-size: 0.85em; color: #555; gap: 4px; }
-    input[type="text"], input[type="date"] { padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 1em; }
+    input, select { padding: 6px 8px; border: 1px solid #ccc; border-radius: 6px; font-size: 1em; }
+    input[type="number"] { width: 60px; }
+    fieldset { border: 1px solid #ccc; border-radius: 6px; padding: 6px 10px; display: flex; gap: 10px; align-items: end; }
+    legend { font-size: 0.85em; color: #555; padding: 0 4px; }
     button { padding: 8px 16px; border: none; border-radius: 6px; background: #2563eb; color: white; cursor: pointer; font-size: 1em; }
     button:disabled { background: #999; cursor: not-allowed; }
     #meta { color: #555; margin: 12px 0; font-size: 0.9em; }
@@ -27,7 +30,6 @@
     .warn { color: #92400e; background: #fef3c7; padding: 10px; border-radius: 6px; }
     pre { background: #f3f4f6; padding: 12px; border-radius: 6px; overflow-x: auto; font-size: 0.8em; }
     
-    /* Toggle visibility controls */
     .controls { display: flex; flex-wrap: wrap; gap: 15px; margin-bottom: 20px; padding: 10px; background: #f9fafb; border-radius: 8px; }
     .controls label { flex-direction: row; align-items: center; gap: 6px; font-size: 0.9em; cursor: pointer; }
     
@@ -57,6 +59,25 @@
     <label>End date
       <input id="endDate" type="date" required>
     </label>
+    <label>Max Connections
+      <select id="maxConnections">
+        <option value="0">Direct only</option>
+        <option value="1" selected>Up to 1 stop</option>
+        <option value="2">Up to 2 stops</option>
+      </select>
+    </label>
+    <fieldset>
+      <legend>Passengers</legend>
+      <label>Adults
+        <input id="adults" type="number" min="1" max="9" value="1">
+      </label>
+      <label>Children (ages)
+        <input id="childrenAges" type="text" placeholder="e.g. 5, 10" size="10">
+      </label>
+      <label>Infants
+        <input id="infants" type="number" min="0" max="9" value="0">
+      </label>
+    </fieldset>
     <button id="searchBtn" type="submit">Search Flights</button>
   </form>
 
@@ -75,7 +96,6 @@
   <div id="results"></div>
 
   <script>
-    // Defaults: 15 days out, 3-day window
     const start = new Date();
     start.setDate(start.getDate() + 15);
     const end = new Date(start);
@@ -90,7 +110,6 @@
     const results = document.getElementById('results');
     const meta = document.getElementById('meta');
 
-    // Setup toggle listeners
     const toggles = {
       'toggleOperatingCarrier': 'show-operating-carrier',
       'toggleFlightNumbers': 'show-flight-numbers',
@@ -104,11 +123,8 @@
     Object.keys(toggles).forEach(id => {
       document.getElementById(id).addEventListener('change', (e) => {
         const cls = toggles[id];
-        if (e.target.checked) {
-          results.classList.add(cls);
-        } else {
-          results.classList.remove(cls);
-        }
+        if (e.target.checked) results.classList.add(cls);
+        else results.classList.remove(cls);
       });
     });
 
@@ -119,6 +135,10 @@
       const destination = document.getElementById('destination').value.toUpperCase().trim();
       const startDate = document.getElementById('startDate').value;
       const endDate = document.getElementById('endDate').value;
+      const maxConnections = document.getElementById('maxConnections').value;
+      const adults = document.getElementById('adults').value;
+      const childrenAges = document.getElementById('childrenAges').value.trim();
+      const infants = document.getElementById('infants').value;
 
       results.innerHTML = '';
       meta.textContent = '';
@@ -126,13 +146,9 @@
       status.textContent = 'Searching...';
       btn.disabled = true;
 
-      // Apply current toggle state
       Object.keys(toggles).forEach(id => {
-        if (document.getElementById(id).checked) {
-          results.classList.add(toggles[id]);
-        } else {
-          results.classList.remove(toggles[id]);
-        }
+        if (document.getElementById(id).checked) results.classList.add(toggles[id]);
+        else results.classList.remove(toggles[id]);
       });
 
       if (endDate < startDate) {
@@ -147,11 +163,15 @@
           origin, destination,
           start_date: startDate,
           end_date: endDate,
+          max_connections: maxConnections,
+          adults: adults,
         });
+        if (childrenAges) params.set('children_ages', childrenAges);
+        if (infants && infants !== '0') params.set('infants', infants);
+
         const res = await fetch(`http://localhost:3000/api/search?${params}`);
         const data = await res.json();
 
-        // Handle backend-reported errors (no offers field)
         if (!res.ok || data.error) {
           status.className = 'error';
           status.textContent = 'Backend error: ' + (data.error || `HTTP ${res.status}`);
@@ -187,7 +207,6 @@
             const div = document.createElement('div');
             div.className = 'offer';
             
-            // Build segment detail HTML
             let segmentHtml = '';
             if (o.segment_details && o.segment_details.length > 0) {
               o.segment_details.forEach((seg, idx) => {
@@ -208,7 +227,6 @@
               });
             }
 
-            // Baggage HTML
             let baggageHtml = '';
             if (o.baggage && o.baggage.length > 0) {
               o.baggage.forEach(b => {
@@ -236,7 +254,6 @@
           });
         }
 
-        // Warn about days that errored (distinct from days with no inventory)
         if (Array.isArray(data.failed) && data.failed.length) {
           const warn = document.createElement('div');
           warn.className = 'warn';

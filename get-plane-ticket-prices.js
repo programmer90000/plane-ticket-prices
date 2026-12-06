@@ -19,13 +19,13 @@ function dateRange(startISO, endISO) {
 }
 
 // Search a single day and return a trimmed list of offers
-async function searchOneDay(origin, destination, date) {
+async function searchOneDay(origin, destination, date, maxConnections, passengers) {
   const body = {
     data: {
       slices: [{ origin, destination, departure_date: date }],
-      passengers: [{ type: 'adult' }], // You can add more passenger types here
+      passengers: passengers,
       cabin_class: 'economy',
-      max_connections: 1, // Added filter (0 = direct only, 1 = up to 1 stop)
+      max_connections: maxConnections,
     },
   };
 
@@ -54,17 +54,13 @@ async function searchOneDay(origin, destination, date) {
   return {
     live_mode: data.data?.live_mode,
     request_id: data.data?.id,
-    // Include the max_connections used for this search
     max_connections: body.data.max_connections,
-    // Include passenger types used
     passenger_types: body.data.passengers.map(p => p.type || `age_${p.age}`),
     offers: (data.data?.offers || []).map(o => {
       const slice = o.slices?.[0];
       const segs = slice?.segments || [];
       
       // Extract baggage info from the first segment's passenger data
-      // This gives the allowance for the first passenger on the first segment.
-      // For multi-segment, you'd need to check each segment's passenger baggage.
       const firstSegPassenger = segs[0]?.passengers?.[0];
       const baggage = firstSegPassenger?.baggages || [];
 
@@ -85,7 +81,7 @@ async function searchOneDay(origin, destination, date) {
 
       return {
         id: o.id,
-        date, // tag which day this offer came from
+        date,
         price: o.total_amount,
         currency: o.total_currency,
         airline: o.owner?.name || 'Unknown',
@@ -95,12 +91,32 @@ async function searchOneDay(origin, destination, date) {
         segments: segs.length,
         origin: segs[0]?.origin?.iata_code || null,
         destination: segs[segs.length - 1]?.destination?.iata_code || null,
-        // New detailed fields
         segment_details: segmentDetails,
         baggage: baggage,
       };
     }),
   };
+}
+
+// Parse passengers from query params: adults, children (ages), infants
+function parsePassengers(url) {
+  const adults = Math.max(1, parseInt(url.searchParams.get('adults') || '1', 10) || 1);
+  const childrenAges = (url.searchParams.get('children_ages') || '')
+    .split(',')
+    .map(s => parseInt(s.trim(), 10))
+    .filter(n => !isNaN(n) && n >= 2 && n <= 17);
+  const infants = Math.max(0, parseInt(url.searchParams.get('infants') || '0', 10) || 0);
+
+  const passengers = [];
+  for (let i = 0; i < adults; i++) passengers.push({ type: 'adult' });
+  for (const age of childrenAges) passengers.push({ age });
+  for (let i = 0; i < infants; i++) passengers.push({ age: 1 });
+
+  // Duffel limits: max 9 passengers per request
+  if (passengers.length > 9) {
+    throw new Error('Total passengers cannot exceed 9');
+  }
+  return passengers;
 }
 
 const server = http.createServer(async (req, res) => {
@@ -129,6 +145,22 @@ const server = http.createServer(async (req, res) => {
       return res.end(JSON.stringify({ error: 'start_date and end_date are required (YYYY-MM-DD)' }));
     }
 
+    // Parse max_connections (0 = direct only, 1 = up to 1 stop, 2 = up to 2 stops)
+    let maxConnections = parseInt(url.searchParams.get('max_connections') || '1', 10);
+    if (isNaN(maxConnections) || maxConnections < 0 || maxConnections > 2) {
+      res.statusCode = 400;
+      return res.end(JSON.stringify({ error: 'max_connections must be 0, 1, or 2' }));
+    }
+
+    // Parse passengers
+    let passengers;
+    try {
+      passengers = parsePassengers(url);
+    } catch (e) {
+      res.statusCode = 400;
+      return res.end(JSON.stringify({ error: e.message }));
+    }
+
     const dates = dateRange(startDate, endDate);
     if (!dates.length) {
       res.statusCode = 400;
@@ -136,31 +168,25 @@ const server = http.createServer(async (req, res) => {
     }
 
     try {
-      // Search each day in parallel; isolate per-day failures
       const results = await Promise.allSettled(
-        dates.map(d => searchOneDay(origin, destination, d))
+        dates.map(d => searchOneDay(origin, destination, d, maxConnections, passengers))
       );
 
       const offers = [];
       const failed = [];
       let liveMode = null;
       let requestId = null;
-      let maxConnections = null;
-      let passengerTypes = null;
 
       results.forEach((r, i) => {
         if (r.status === 'fulfilled') {
           offers.push(...r.value.offers);
           liveMode = r.value.live_mode;
           requestId = requestId || r.value.request_id;
-          maxConnections = r.value.max_connections;
-          passengerTypes = r.value.passenger_types;
         } else {
           failed.push({ date: dates[i], error: r.reason.message });
         }
       });
 
-      // Sort by price ascending across the whole range
       offers.sort((a, b) => parseFloat(a.price) - parseFloat(b.price));
 
       res.end(JSON.stringify({
@@ -170,8 +196,8 @@ const server = http.createServer(async (req, res) => {
         destination,
         dates,
         max_connections: maxConnections,
-        passenger_types: passengerTypes,
-        offers: offers.slice(0, 100), // cap response size
+        passenger_types: passengers.map(p => p.type || `age_${p.age}`),
+        offers: offers.slice(0, 100),
         count: offers.length,
         failed,
       }));
@@ -187,5 +213,5 @@ const server = http.createServer(async (req, res) => {
 
 server.listen(3000, () => {
   console.log('Backend on http://localhost:3000');
-  console.log('GET /api/search?origin=LHR&destination=DXB&start_date=2026-12-15&end_date=2026-12-17');
+  console.log('GET /api/search?origin=LHR&destination=DXB&start_date=2026-12-15&end_date=2026-12-17&max_connections=1&adults=2');
 });
